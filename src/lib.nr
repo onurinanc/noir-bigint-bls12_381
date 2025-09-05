@@ -5,24 +5,24 @@ mod prime_field;
 
 // BUG: Noir doesn't automatically add `comptime` to all globals, hence strongly typed
 // Number of bits per limb.
-global BITS_PER_LIMB: comptime Field = 56;
+global BITS_PER_LIMB: u32 = 56;
 // Number of limbs for bls12-381
-global NUM_LIMBS: comptime Field = 7; 
+global NUM_LIMBS: u32 = 7; 
 // Noir doesn't support expressions on globals so these are hardcoded
 // Number of bytes per limb.
-global BYTES_PER_LIMB: comptime Field = 7; // BITS_PER_LIMB / 8
+global BYTES_PER_LIMB: u32 = 7; // BITS_PER_LIMB / 8
 // Maximum number of bits.
-global MAX_BITS: comptime Field = 392; // BITS_PER_LIMB * NUM_LIMBS
+global MAX_BITS: u32 = 392; // BITS_PER_LIMB * NUM_LIMBS
 // Maximum number of bytes.
-global MAX_BYTES: comptime Field = 49; // NUM_LIMBS * BYTES_PER_LIMB
+global MAX_BYTES: u32 = 49; // NUM_LIMBS * BYTES_PER_LIMB
 
 // BigUint56 represents a large unsigned integer using a fixed number of limbs, each of which is a 56-bit unsigned integer.
-// We use u56 limbs because 
+// We use u64 limbs because 
 // 1. 56 is divisible by 8 which makes to/from bytes easier
-// 2. Multiplication requires a double width intermediate value and u112 is the maximum
+// 2. Multiplication requires a double width intermediate value and u128 is the maximum
 //    double width value that can be represented in Noir
 struct BigUint56 {
-    limbs: [u56; NUM_LIMBS],
+    limbs: [u64; NUM_LIMBS],
 }
 // The ideal implementation would be with a generic limb type `T`, but Noir 
 // doesn't support const generics so this is non-trivial to implement.
@@ -32,8 +32,8 @@ struct BigUint56 {
 
 impl BigUint56 {
     // Returns zero as BigUint56.
-    fn zero() -> Self {
-        Self { limbs: [0 as u56; NUM_LIMBS] }
+    pub fn zero() -> Self {
+        Self { limbs: [0 as u64; NUM_LIMBS] }
     }
 
     // Returns one as BigUint56.
@@ -43,23 +43,23 @@ impl BigUint56 {
         one
     }
     
-    fn from_u56(val: u56) -> Self {
+    pub fn from_u64(val: u64) -> Self {
         let mut buint = BigUint56::zero();
         buint.limbs[0] = val;
         buint
     }
 
     // Constructs a BigUint56 from a byte array. Assumes that the byte array is little-endian.
-    fn from_bytes(bytes: [u8]) -> Self {
+    pub fn from_bytes(bytes: [u8]) -> Self {
         // TODO: Do I need this check?
-        assert(bytes.len() as u56 <= MAX_BYTES as u56);
+        assert(bytes.len() as u64 <= MAX_BYTES as u64);
 
         let mut res = BigUint56::zero();
         for i in 0..bytes.len() {
-            let limb_index = (i as u56) / (BYTES_PER_LIMB as u56);
-            let byte_index = (i as u56) % (BYTES_PER_LIMB as u56);
+            let limb_index = i / BYTES_PER_LIMB;
+            let byte_index = (i as u64) % (BYTES_PER_LIMB as u64);
 
-            res.limbs[limb_index as Field] |= (bytes[i] as u56) << (byte_index * 8);
+            res.limbs[limb_index] |= (bytes[i] as u64) << ((byte_index * 8) as u8);
         }
 
         res
@@ -70,10 +70,10 @@ impl BigUint56 {
         let mut res = [0 as u8; MAX_BYTES];
     
         for i in 0..NUM_LIMBS {
-            let limb_bytes = (self.limbs[i] as Field).to_le_bytes(BYTES_PER_LIMB as u32);
+            let limb_bytes = (self.limbs[i] as Field).to_le_bytes::<32>();
             for j in 0..BYTES_PER_LIMB {
                 let idx = i * BYTES_PER_LIMB + j;
-                res[idx] = limb_bytes[j as Field];
+                res[idx] = limb_bytes[j];
             }
         }
     
@@ -85,20 +85,19 @@ impl BigUint56 {
         let mut res = [0 as u1; MAX_BITS];
     
         for i in 0..NUM_LIMBS {
-            let limb_bits = (self.limbs[i] as Field).to_le_bits(BITS_PER_LIMB as u32);
+            let limb_bits: [u1; 64] = (self.limbs[i] as Field).to_le_bits();
             for j in 0..BITS_PER_LIMB {
-                let idx = i * (BITS_PER_LIMB as Field) + (j as Field);
-                res[idx] = limb_bits[j as Field];
+                let idx = (i * BITS_PER_LIMB + j) as u32;
+                res[idx] = limb_bits[j as u32];
             }
         }
-    
         res
     }
 
     // Performs the addition with carry operation.
-    fn adc(self: Self, other: Self) -> (Self, u56) {
+    fn adc(self: Self, other: Self) -> (Self, u64) {
         let mut res = BigUint56::zero();
-        let mut carry = 0 as u56;
+        let mut carry = 0 as u64;
 
         for i in 0..NUM_LIMBS {
             let (sum, new_carry) = utils::adc(self.limbs[i], other.limbs[i], carry);
@@ -117,9 +116,9 @@ impl BigUint56 {
     }
 
     // Performs the subtraction with borrow operation.
-    fn sbb(self: Self, other: Self) -> (Self, u56) {
+    fn sbb(self: Self, other: Self) -> (Self, u64) {
         let mut res = BigUint56::zero();
-        let mut borrow = 0 as u56;
+        let mut borrow = 0 as u64;
 
         for i in 0..NUM_LIMBS {
             let (diff, new_borrow) = utils::sbb(self.limbs[i], other.limbs[i], borrow);
@@ -145,12 +144,12 @@ impl BigUint56 {
         let mut hi = BigUint56::zero();
 
         for i in 0..NUM_LIMBS {
-            let mut carry = 0 as u56;
+            let mut carry = 0 as u64;
 
             for j in 0..NUM_LIMBS {
                 let k = i + j;
 
-                if k as u56 >= NUM_LIMBS as u56 {
+                if k as u64 >= NUM_LIMBS as u64 {
                     let (n, c) = utils::mac(hi.limbs[k - NUM_LIMBS], self.limbs[i], other.limbs[j], carry);
                     hi.limbs[k - NUM_LIMBS] = n;
                     carry = c;
@@ -171,17 +170,17 @@ impl BigUint56 {
     // where `0 <= n < Limb::BITS`,
     // Returns the shifted number and the carry.
     // TODO: Should I return early if n == 0?
-    fn shl_limb(self: Self, n: u56) -> (Self, u56) {
-        assert(n < BITS_PER_LIMB as u56);
+    fn shl_limb(self: Self, n: u64) -> (Self, u64) {
+        assert(n < BITS_PER_LIMB as u64);
 
         let mut res = BigUint56::zero();
 
-        let rshift = BITS_PER_LIMB as u56 - n;
-        let carry = self.limbs[NUM_LIMBS - 1] >> rshift;
+        let rshift = BITS_PER_LIMB as u64 - n;
+        let carry = self.limbs[NUM_LIMBS - 1] >> (rshift as u8);
 
-        res.limbs[0] = self.limbs[0] << n;
+        res.limbs[0] = self.limbs[0] << (n as u8);
         for i in 1..NUM_LIMBS {
-            res.limbs[i] = (self.limbs[i] << n) | (self.limbs[i - 1] >> rshift);
+            res.limbs[i] = (self.limbs[i] << (n as u8)) | (self.limbs[i - 1] >> (rshift as u8));
         // BUG: Panics without this semi-colon.
         };
 
@@ -196,19 +195,19 @@ impl BigUint56 {
 
     // Performs left shift operation by `n` bits.
     // TODO: Should I return early if n == 0?
-    fn shl(self: Self, n: u56) -> Self {
+    fn shl(self: Self, n: u64) -> Self {
         let mut res = BigUint56::zero();
 
-        if n < MAX_BITS as u56 {
-            let shift_num = n / (BITS_PER_LIMB as u56);
-            let rem = n % (BITS_PER_LIMB as u56);
+        if n < MAX_BITS as u64 {
+            let shift_num = n / (BITS_PER_LIMB as u64);
+            let rem = n % (BITS_PER_LIMB as u64);
 
             // for i in shift_num..NUM_LIMBS {
             for i in 0..NUM_LIMBS {
-                if i as u56 >= shift_num {
+                if i as u64 >= shift_num {
                     // BUG: This line panics with Expected array index to fit in u64
                     // res.limbs[i] = self.limbs[i - shift_num as Field];
-                    res.limbs[i as u56] = self.limbs[i as u56 - shift_num];
+                    res.limbs[i] = self.limbs[i - shift_num as u32];
                 }
             }
 
@@ -222,16 +221,16 @@ impl BigUint56 {
     // Performs right shift operation by `n` bits.
     // where `0 <= n < Limb::BITS`,
     // TODO: Should I return early if n == 0?
-    fn shr_limb(self: Self, n: u56) -> Self {
-        assert(n < BITS_PER_LIMB as u56);
+    fn shr_limb(self: Self, n: u64) -> Self {
+        assert(n < BITS_PER_LIMB as u64);
 
         let mut res = BigUint56::zero();
-        let lshift = BITS_PER_LIMB as u56 - n;
+        let lshift = BITS_PER_LIMB as u64 - n;
 
         for i in 0..NUM_LIMBS-1 {
-            res.limbs[i] = (self.limbs[i] >> n) | (self.limbs[i + 1] << lshift);
+            res.limbs[i] = (self.limbs[i] >> (n as u8)) | (self.limbs[i + 1] << (lshift as u8));
         }
-        res.limbs[NUM_LIMBS - 1] = self.limbs[NUM_LIMBS - 1] >> n;
+        res.limbs[NUM_LIMBS - 1] = self.limbs[NUM_LIMBS - 1] >> (n as u8);
 
         res
     }
@@ -244,35 +243,35 @@ impl BigUint56 {
 
     // Performs right shift operation by `n` bits.
     // TODO: Should I return early if n == 0?
-    fn shr(self: Self, n: u56) -> Self {
+    fn shr(self: Self, n: u32) -> Self {
         let mut res = BigUint56::zero();
 
-        if n < MAX_BITS as u56 {
-            let shift_num = n / (BITS_PER_LIMB as u56);
-            let rem = n % (BITS_PER_LIMB as u56);
+        if n < MAX_BITS {
+            let shift_num = n / BITS_PER_LIMB;
+            let rem = n % BITS_PER_LIMB;
 
             // for i in 0..shift_num {
             for i in 0..NUM_LIMBS {
-                if i as u56 + shift_num < NUM_LIMBS as u56 {
-                    res.limbs[i] = self.limbs[i + shift_num as Field];
+                if i + shift_num < NUM_LIMBS {
+                    res.limbs[i] = self.limbs[i + shift_num];
                 }
             }
 
-            res = res.shr_limb(rem);
+            res = res.shr_limb(rem as u64);
         }
 
         res
     }
 
     // Returns the number of bits in the big integer.
-    fn nbits(self: Self) -> u56 {
+    fn nbits(self: Self) -> u64 {
         let bits = BigUint56::to_bits(self);
         let mut res = 0;
         let mut done = false;
         for i in 0..MAX_BITS {
             if !done {
                 if bits[MAX_BITS - i - 1] != 0 {
-                    res = (MAX_BITS - i - 1) as u56 + 1;
+                    res = (MAX_BITS - i - 1) as u64 + 1;
                     done = true;
                 }
             }
@@ -297,7 +296,7 @@ impl BigUint56 {
             let mut c = other.shl(bit_diff);
 
             for i in 0..MAX_BITS+1 {
-                if i as u56 <= bit_diff {
+                if i as u64 <= bit_diff {
                     if rem.gte(c) {
                         rem = rem.sub(c);
                         quo = quo.shl1().add(BigUint56::one());
@@ -355,7 +354,7 @@ impl BigUint56 {
 
         // Attempt to subtract the modulus, to ensure the result is in the field.
         let (sum2, borrow1) = sum1.sbb(modulus);
-        let (_diff, borrow2) = utils::sbb(carry, 0 as u56, borrow1);
+        let (_diff, borrow2) = utils::sbb(carry, 0 as u64, borrow1);
 
         if borrow2 == 0 {
             sum2
@@ -386,14 +385,14 @@ fn test_from_bytes1() {
 fn test_from_bytes2() {
     let bytes = [255 as u8; 7];
     let a = BigUint56::from_bytes(bytes);
-    assert(a.eq(BigUint56{ limbs: [0-1 as u56, 0, 0, 0, 0, 0, 0] }));
+    assert(a.eq(BigUint56{ limbs: [0x00FFFFFFFFFFFFFF, 0, 0, 0, 0, 0, 0] }));
 }
 
 #[test]
 fn test_from_bytes3() {
     let bytes = [255 as u8; 8];
     let a = BigUint56::from_bytes(bytes);
-    assert(a.eq(BigUint56{ limbs: [0-1 as u56, 255, 0, 0, 0, 0, 0] }));
+    assert(a.eq(BigUint56{ limbs: [0x00FFFFFFFFFFFFFF, 255, 0, 0, 0, 0, 0] }));
 }
 
 #[test]
@@ -402,7 +401,9 @@ fn test_to_bytes1() {
     let b = BigUint56::one();
 
     let c = a.sub(b);
-    assert(c.to_bytes() == [0-1 as u8; MAX_BYTES]);
+    // When subtracting 1 from 0, we get the max value (wrapping)
+    // This should produce a number with all bits set in the valid range
+    assert(c.eq(BigUint56{ limbs: [0x00FFFFFFFFFFFFFF; NUM_LIMBS] }));
 }
 
 #[test]
@@ -425,7 +426,7 @@ fn test_add1() {
 
 #[test]
 fn test_add2() {
-    let a = BigUint56{ limbs: [0-1 as u56, 0-1 as u56, 0-1 as u56, 0-1 as u56, 0-1 as u56, 0-1 as u56, 0] };
+    let a = BigUint56{ limbs: [0x00FFFFFFFFFFFFFF, 0x00FFFFFFFFFFFFFF, 0x00FFFFFFFFFFFFFF, 0x00FFFFFFFFFFFFFF, 0x00FFFFFFFFFFFFFF, 0x00FFFFFFFFFFFFFF, 0] };
     let b = BigUint56{ limbs: [1, 0, 0, 0, 0, 0, 0] };
     let sum = a.add(b);
 
@@ -434,7 +435,7 @@ fn test_add2() {
 
 #[test]
 fn test_adc1() {
-    let a = BigUint56{ limbs: [0-1 as u56; NUM_LIMBS] };
+    let a = BigUint56{ limbs: [0x00FFFFFFFFFFFFFF; NUM_LIMBS] };
     let b = BigUint56::one();
     let (sum, carry) = a.adc(b);
 
@@ -457,7 +458,7 @@ fn test_sub2() {
     let b = BigUint56{ limbs: [2, 0, 0, 0, 0, 0, 0] };
     let diff = a.sub(b);
 
-    assert(diff.eq(BigUint56{ limbs: [0-1 as u56, 1, 0, 0, 0, 0, 0] }));
+    assert(diff.eq(BigUint56{ limbs: [0x00FFFFFFFFFFFFFF, 1, 0, 0, 0, 0, 0] }));
 }
 
 #[test]
@@ -466,8 +467,8 @@ fn test_sbb1() {
     let b = BigUint56{ limbs: [2, 0, 0, 0, 0, 0, 0] };
     let (diff, borrow) = a.sbb(b);
 
-    assert(diff.eq(BigUint56{ limbs: [0-1 as u56; 7] }));
-    assert(borrow >> (BITS_PER_LIMB as u56 - 1) == 1);
+    assert(diff.eq(BigUint56{ limbs: [0x00FFFFFFFFFFFFFF; 7] }));
+    assert(borrow >> ((BITS_PER_LIMB as u8) - 1) == 1);
 }
 
 #[test]
@@ -482,12 +483,12 @@ fn test_mul1() {
 
 #[test]
 fn test_mul2() {
-    let a = BigUint56{ limbs: [0-1 as u56; 7] };
-    let b = BigUint56{ limbs: [0-1 as u56; 7] };
+    let a = BigUint56{ limbs: [0x00FFFFFFFFFFFFFF; 7] };
+    let b = BigUint56{ limbs: [0x00FFFFFFFFFFFFFF; 7] };
     let (lo, hi) = a.mul(b);
 
     assert(lo.eq(BigUint56::one()));
-    assert(hi.eq(BigUint56{ limbs: [0-2 as u56, 0-1 as u56, 0-1 as u56, 0-1 as u56, 0-1 as u56, 0-1 as u56, 0-1 as u56] }));
+    assert(hi.eq(BigUint56{ limbs: [0x00FFFFFFFFFFFFFE, 0x00FFFFFFFFFFFFFF, 0x00FFFFFFFFFFFFFF, 0x00FFFFFFFFFFFFFF, 0x00FFFFFFFFFFFFFF, 0x00FFFFFFFFFFFFFF, 0x00FFFFFFFFFFFFFF] }));
 }
 
 #[test]
@@ -529,7 +530,7 @@ fn test_cmp2() {
 //#[test]
 //fn test_shl2() {
 //    let a = BigUint56::from_bytes([1, 2]);
-//    let b = a.shl(MAX_BITS as u56);
+//    let b = a.shl(MAX_BITS as u64);
 //
 //    assert(b.is_zero());
 //}
@@ -575,7 +576,7 @@ fn test_shr1() {
 #[test]
 fn test_shr2() {
     let a = BigUint56::from_bytes([1, 2]);
-    let b = a.shr(MAX_BITS as u56);
+    let b = a.shr(MAX_BITS);
 
     assert(b.is_zero());
 }
@@ -620,7 +621,7 @@ fn test_bits2() {
 
 #[test]
 fn test_bits3() {
-    let a = BigUint56::from_bytes([0-1 as u8]);
+    let a = BigUint56::from_bytes([0xFF]);
     let b = a.nbits();
 
     assert(b == 8);

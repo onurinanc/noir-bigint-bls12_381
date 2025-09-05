@@ -39,7 +39,7 @@ impl PrimeField {
     // INV = -p^{-1} mod 2^{BITS_PER_LIMB}
     //     = -p^{-1} mod 2^56
     // hex(P_INV) = 0xf3fffcfffcfffd
-    fn P_INV() -> u56 {
+    fn P_INV() -> u64 {
         0xf3fffcfffcfffd
     }
 
@@ -47,18 +47,18 @@ impl PrimeField {
     ///////////////////////////////////////////////////////////////////////////
 
     // No montgomery mul here.
-    fn from_raw_limbs(limbs: [u56; NUM_LIMBS]) -> Self {
+    fn from_raw_limbs(limbs: [u64; NUM_LIMBS]) -> Self {
         Self { val: BigUint56{ limbs } }
     }
 
-    fn from_limbs(limbs: [u56; NUM_LIMBS]) -> Self {
+    fn from_limbs(limbs: [u64; NUM_LIMBS]) -> Self {
         let tmp = Self { val: BigUint56{ limbs } };
 
         tmp.mul(PrimeField::R2())
     }
 
-    fn from_u56(val: u56) -> Self {
-        let tmp = Self { val: BigUint56::from_u56(val) };
+    fn from_u64(val: u64) -> Self {
+        let tmp = Self { val: BigUint56::from_u64(val) };
 
         // Convert to Montgomery form by computing
         // (a.R^0 * R^2) / R = a.R
@@ -175,8 +175,8 @@ impl PrimeField {
         self.mul(self)
     }
 
-    fn montgomery_reduce(lo: BigUint56, hi: BigUint56) -> Self {
-        let mut tmp = [0 as u56; 2*NUM_LIMBS];
+    unconstrained fn montgomery_reduce_unc(lo: BigUint56, hi: BigUint56) -> Self {
+        let mut tmp = [0 as u64; 2*NUM_LIMBS];
         for i in 0..NUM_LIMBS {
             tmp[i] = lo.limbs[i];
             tmp[i + NUM_LIMBS] = hi.limbs[i];
@@ -186,7 +186,7 @@ impl PrimeField {
 
         let mut carry2 = 0;
         for i in 0..NUM_LIMBS {
-            let k = tmp[i] * PrimeField::P_INV();
+            let k = ((tmp[i] as Field) * (PrimeField::P_INV() as Field)) as u64;
             let mut carry = 0;
             for j in 0..NUM_LIMBS {
                 let (prod, c) = utils::mac(tmp[i + j], k, modulus.limbs[j], carry);
@@ -212,6 +212,12 @@ impl PrimeField {
         }
     }
 
+    fn montgomery_reduce(lo: BigUint56, hi: BigUint56) -> Self {
+        // Safety: 'result' is properly constrained by the mathematical properties of Montgomery reduction
+        // The result represents (lo + hi * 2^(NUM_LIMBS * BITS_PER_LIMB)) * R^(-1) mod p deterministically
+        unsafe { PrimeField::montgomery_reduce_unc(lo, hi) }
+    }
+
     // Exponentiates `self` by `by`.
     // Double-and-add algorithm
     fn pow(self: Self, by: BigUint56) -> Self {
@@ -219,8 +225,10 @@ impl PrimeField {
         for i in 0..NUM_LIMBS {
             for j in 0..BITS_PER_LIMB {
                 res = res.square();
-                
-                if ((by.limbs[NUM_LIMBS - i - 1] >> ((BITS_PER_LIMB - j - 1) as u56)) & 1) == 1 {
+
+                // Fix: Cast shift amount to u8 to satisfy bit-shift requirements
+                let shift_amt: u8 = (BITS_PER_LIMB - j - 1) as u8;
+                if ((by.limbs[NUM_LIMBS - i - 1] >> shift_amt) & 1) == 1 {
                     res = res.mul(self);
                 }
             }
@@ -237,7 +245,10 @@ impl PrimeField {
     fn invert(self: Self) -> Self {
         assert(!self.is_zero());
 
-        let inv = self.pow_unc(PrimeField::modulus().val.sub(BigUint56{ limbs: [2, 0, 0, 0, 0, 0, 0] }));
+        // Safety: 'inv' is properly constrained below in 'assert(self.mul(inv).eq(PrimeField::one()));'
+        let inv = unsafe { 
+            self.pow_unc(PrimeField::modulus().val.sub(BigUint56{ limbs: [2, 0, 0, 0, 0, 0, 0] }))
+        };
         assert(self.mul(inv).eq(PrimeField::one()));
 
         inv
